@@ -47,19 +47,36 @@ export class ReportsController {
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
+    // Se a tela desistir (filtro trocado, aba fechada), cancela a chamada ao Claude:
+    // não gasta tokens à toa e libera o usuário para o próximo pedido.
+    const abort = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) abort.abort();
+    });
+
     const started = Date.now();
     try {
-      await this.reports.streamReport(body, (chunk) => res.write(chunk));
+      await this.reports.streamReport(
+        body,
+        (chunk) => {
+          if (!abort.signal.aborted) res.write(chunk);
+        },
+        abort.signal,
+      );
       this.logger.log(
         `Relatório gerado (conta ${session.accountId}, usuário ${session.userId}, ` +
           `${body.resumo?.preenchidas ?? '?'} avaliações, ${Math.round((Date.now() - started) / 1000)}s)`,
       );
     } catch (err: any) {
-      this.logger.error('Erro ao gerar relatório', err);
-      res.write(`\n\n[ERRO] ${err?.message ?? 'Falha ao gerar o relatório.'}\n`);
+      if (abort.signal.aborted) {
+        this.logger.log(`Análise cancelada pela tela (conta ${session.accountId}, usuário ${session.userId})`);
+      } else {
+        this.logger.error('Erro ao gerar relatório', err);
+        res.write(`\n\n[ERRO] ${err?.message ?? 'Falha ao gerar o relatório.'}\n`);
+      }
     } finally {
       this.reports.release(session);
-      res.end();
+      if (!res.writableEnded) res.end();
     }
   }
 }

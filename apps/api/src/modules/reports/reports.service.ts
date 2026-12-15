@@ -2,7 +2,7 @@ import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'crypto';
 
 /**
- * Relatório de avaliações de competência — seção "Análise e Propostas" escrita pelo Claude.
+ * Relatório de avaliações de competência gerado pelo Claude.
  *
  * Variáveis de ambiente (Railway, serviço api):
  *   ANTHROPIC_API_KEY            obrigatória
@@ -13,12 +13,12 @@ import { createHmac, timingSafeEqual } from 'crypto';
 
 const DEFAULT_MODEL = 'claude-sonnet-5-5';
 // max_tokens cobre pensamento + texto. Com o pensamento prévio desligado (ver thinkingConfig),
-// tudo vai para o texto da análise.
+// tudo vai para o relatório.
 const MAX_TOKENS = 6000;
 
 /**
  * Nos modelos 5.5 o pensamento vem ligado por padrão e consome o max_tokens antes do texto.
- * Para um texto sem ferramentas, desligamos o pensamento prévio com "between_tools"
+ * Para um relatório (sem ferramentas), desligamos o pensamento prévio com "between_tools"
  * — nesses modelos "disabled" retorna erro 400. Em outros modelos, não enviamos nada.
  */
 function thinkingConfig(model: string) {
@@ -113,11 +113,11 @@ export class ReportsService {
   /** Limite simples: 1 geração por vez por usuário e no máximo N por hora. */
   acquire(session: MondaySession): string | null {
     const key = `${session.accountId}:${session.userId}`;
-    if (this.running.has(key)) return 'Já existe uma análise sendo gerada para você. Aguarde terminar.';
+    if (this.running.has(key)) return 'Já existe um relatório sendo gerado para você. Aguarde terminar.';
     const now = Date.now();
     const recent = (this.usage.get(key) ?? []).filter((t) => now - t < 3600_000);
     if (recent.length >= MAX_REPORTS_PER_HOUR) {
-      return 'Limite de análises por hora atingido. Tente novamente mais tarde.';
+      return 'Limite de relatórios por hora atingido. Tente novamente mais tarde.';
     }
     recent.push(now);
     this.usage.set(key, recent);
@@ -130,13 +130,14 @@ export class ReportsService {
   }
 
   /** Chama o Claude em streaming e repassa cada trecho de texto via onText. */
-  async streamReport(data: unknown, onText: (chunk: string) => void): Promise<void> {
+  async streamReport(data: unknown, onText: (chunk: string) => void, signal?: AbortSignal): Promise<void> {
     const apiKey = process.env.ANTHROPIC_API_KEY;
     if (!apiKey) throw new Error('ANTHROPIC_API_KEY não configurada no servidor.');
 
     const model = process.env.ANTHROPIC_MODEL || DEFAULT_MODEL;
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
+      signal,
       headers: {
         'content-type': 'application/json',
         'x-api-key': apiKey,
