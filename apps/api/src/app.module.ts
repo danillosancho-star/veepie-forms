@@ -21,6 +21,7 @@ import { EmailService } from './modules/email/email.service';
 import { WebhooksController } from './modules/webhooks/webhooks.controller';
 import { SchedulerController } from './modules/scheduler/scheduler.controller';
 import { SchedulerService } from './modules/scheduler/scheduler.service';
+import { ReportsModule } from './modules/reports/reports.module';
 
 @Module({
   imports: [
@@ -29,6 +30,7 @@ import { SchedulerService } from './modules/scheduler/scheduler.service';
       load: [appConfig, supabaseConfig, jwtConfig, cryptoConfig, mondayConfig, emailConfig],
     }),
     AuthModule,
+    ReportsModule,
   ],
   controllers: [
     FormsController,
