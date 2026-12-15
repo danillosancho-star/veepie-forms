@@ -12,7 +12,21 @@ import { createHmac, timingSafeEqual } from 'crypto';
  */
 
 const DEFAULT_MODEL = 'claude-sonnet-5-5';
-const MAX_TOKENS = 16000;
+// max_tokens cobre pensamento + texto. Com o pensamento prévio desligado (ver thinkingConfig),
+// tudo vai para o relatório.
+const MAX_TOKENS = 32000;
+
+/**
+ * Nos modelos 5.5 o pensamento vem ligado por padrão e consome o max_tokens antes do texto.
+ * Para um relatório (sem ferramentas), desligamos o pensamento prévio com "between_tools"
+ * — nesses modelos "disabled" retorna erro 400. Em outros modelos, não enviamos nada.
+ */
+function thinkingConfig(model: string) {
+  if (/-5-5/.test(model)) {
+    return { thinking: { type: 'between_tools' }, output_config: { effort: 'medium' } };
+  }
+  return {};
+}
 const MAX_REPORTS_PER_HOUR = 20;
 
 export interface MondaySession {
@@ -133,6 +147,7 @@ export class ReportsService {
     const apiKey = process.env.ANTHROPIC_API_KEY;
     if (!apiKey) throw new Error('ANTHROPIC_API_KEY não configurada no servidor.');
 
+    const model = process.env.ANTHROPIC_MODEL || DEFAULT_MODEL;
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
@@ -141,9 +156,10 @@ export class ReportsService {
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: process.env.ANTHROPIC_MODEL || DEFAULT_MODEL,
+        model,
         max_tokens: MAX_TOKENS,
         stream: true,
+        ...thinkingConfig(model),
         system: SYSTEM_PROMPT,
         messages: [
           {
