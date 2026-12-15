@@ -2,7 +2,7 @@ import { Body, Controller, Headers, HttpStatus, Logger, Post, Res } from '@nestj
 import type { Response } from 'express';
 import { ReportsService } from './reports.service';
 
-const MAX_PAYLOAD_CHARS = 900_000;
+const MAX_PAYLOAD_CHARS = 300_000;
 
 @Controller('reports')
 export class ReportsController {
@@ -13,7 +13,7 @@ export class ReportsController {
   /**
    * POST /api/v1/reports/evaluations
    * Header: Authorization: Bearer <sessionToken do monday>
-   * Body:   dados agregados das avaliações (montados pelo Board View)
+   * Body:   indicadores agregados (montados pelo Board View) — só para a análise e propostas
    * Resposta: texto Markdown em streaming (text/plain).
    */
   @Post('evaluations')
@@ -29,13 +29,13 @@ export class ReportsController {
       return res.status(HttpStatus.UNAUTHORIZED).json({ message: err?.message ?? 'Não autorizado.' });
     }
 
-    if (!body || typeof body !== 'object' || !Array.isArray(body.avaliacoes)) {
+    if (!body || typeof body !== 'object' || !body.resumo) {
       return res.status(HttpStatus.BAD_REQUEST).json({ message: 'Dados do relatório ausentes.' });
     }
     if (JSON.stringify(body).length > MAX_PAYLOAD_CHARS) {
       return res
         .status(HttpStatus.PAYLOAD_TOO_LARGE)
-        .json({ message: 'Período com dados demais. Reduza o período ou filtre por cargo.' });
+        .json({ message: 'Dados demais para a análise. Reduza o período ou filtre por cargo.' });
     }
 
     const busy = this.reports.acquire(session);
@@ -52,7 +52,7 @@ export class ReportsController {
       await this.reports.streamReport(body, (chunk) => res.write(chunk));
       this.logger.log(
         `Relatório gerado (conta ${session.accountId}, usuário ${session.userId}, ` +
-          `${body.avaliacoes.length} avaliações, ${Math.round((Date.now() - started) / 1000)}s)`,
+          `${body.resumo?.preenchidas ?? '?'} avaliações, ${Math.round((Date.now() - started) / 1000)}s)`,
       );
     } catch (err: any) {
       this.logger.error('Erro ao gerar relatório', err);

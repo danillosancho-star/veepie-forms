@@ -2,7 +2,7 @@ import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'crypto';
 
 /**
- * Relatório de avaliações de competência gerado pelo Claude.
+ * Relatório de avaliações de competência — seção "Análise e Propostas" escrita pelo Claude.
  *
  * Variáveis de ambiente (Railway, serviço api):
  *   ANTHROPIC_API_KEY            obrigatória
@@ -13,12 +13,12 @@ import { createHmac, timingSafeEqual } from 'crypto';
 
 const DEFAULT_MODEL = 'claude-sonnet-5-5';
 // max_tokens cobre pensamento + texto. Com o pensamento prévio desligado (ver thinkingConfig),
-// tudo vai para o relatório.
-const MAX_TOKENS = 32000;
+// tudo vai para o texto da análise.
+const MAX_TOKENS = 6000;
 
 /**
  * Nos modelos 5.5 o pensamento vem ligado por padrão e consome o max_tokens antes do texto.
- * Para um relatório (sem ferramentas), desligamos o pensamento prévio com "between_tools"
+ * Para um texto sem ferramentas, desligamos o pensamento prévio com "between_tools"
  * — nesses modelos "disabled" retorna erro 400. Em outros modelos, não enviamos nada.
  */
 function thinkingConfig(model: string) {
@@ -36,44 +36,31 @@ export interface MondaySession {
 
 const SYSTEM_PROMPT = `Você é um analista sênior de Gestão de Pessoas, especializado em avaliação de competências em laboratórios de análises clínicas com sistema de gestão da qualidade.
 
-Você recebe, em JSON, as avaliações de competência de um período já filtrado e os indicadores já calculados. Escreva um relatório em português do Brasil, em Markdown, com exatamente esta estrutura:
+O relatório sintético (indicadores e tabelas) e o analítico (ficha de cada colaborador) já foram montados pelo sistema. Sua tarefa é escrever SOMENTE a seção final "Análise e Propostas", a partir dos dados agregados em JSON.
 
-# Relatório de Avaliação de Competências
-Uma linha com: quadro, período (datas no formato DD/MM/AAAA) e data de emissão.
+Escreva em português do Brasil, em Markdown, começando direto no primeiro subtítulo (sem título principal e sem introdução), com exatamente estas seções:
 
-## Parte I — Relatório Sintético
-### 1. Visão geral
-Um parágrafo curto e uma tabela com os indicadores do campo "resumo" (avaliações no período, preenchidas, analisadas pelo RH, pendentes de análise, não preenchidas, média geral, % de notas "Atende" ou acima, colaboradores com média abaixo de 3).
-### 2. Desempenho por competência
-Tabela com competência, média, nº de notas e % abaixo do esperado (notas 1 e 2), da maior para a menor média. Depois, comente as 3 competências mais fortes e as 3 mais frágeis.
-### 3. Desempenho por cargo
-Tabela com cargo, nº de avaliações e média, e um comentário curto.
-### 4. Evolução no período
-Só se houver mais de um mês em "por_mes"; caso contrário, escreva que o período tem um único mês.
-### 5. Pontos de atenção
-Lista objetiva: colaboradores com média abaixo de 3, competências críticas, avaliações pendentes de análise do RH ou não preenchidas.
-### 6. Recomendações e plano de ação
-Tabela com ação, público-alvo, prioridade (Alta/Média/Baixa) e prazo sugerido. Baseie-se nas competências frágeis e nas necessidades de treinamento levantadas pelos avaliadores.
-
-## Parte II — Relatório Analítico
-Uma subseção por avaliação preenchida, em ordem alfabética de colaborador:
-### Nome do colaborador — Cargo
-- Data, avaliador, situação no RH e média (1 casa decimal).
-- Destaques: competências com nota 4 ou 5 (ou "nenhum").
-- Abaixo do esperado: competências com nota 1 ou 2 (ou "nenhuma").
-- Observações do avaliador: síntese em até 2 frases dos campos de pontos de melhoria e necessidades de treinamento (ou "sem observações").
-- Recomendação: 1 a 2 frases, prática e específica.
+### 1. Diagnóstico geral
+Um a dois parágrafos interpretando os resultados. Não repita as tabelas; diga o que os números significam.
+### 2. Forças da equipe
+De 3 a 5 tópicos.
+### 3. Lacunas e riscos
+De 3 a 5 tópicos. Quando pertinente, relacione com qualidade e segurança do laboratório (biossegurança, procedimentos, atendimento).
+### 4. Propostas e plano de ação
+Tabela com: Ação | Público-alvo | Prioridade (Alta/Média/Baixa) | Prazo sugerido | Indicador de acompanhamento. De 4 a 8 linhas.
+### 5. Treinamentos recomendados
+Agrupe as necessidades levantadas pelos avaliadores ("necessidades_treinamento") em temas, indicando o público. Se não houver, diga que não foram levantadas.
+### 6. Acompanhamento individual
+Uma linha por pessoa de "abaixo_do_esperado", com a ação sugerida. Se a lista estiver vazia, escreva "Nenhum colaborador com média abaixo de 3 no período."
 
 Regras:
-- Use somente os dados fornecidos. Não invente nomes, números, cargos nem fatos.
-- Use os indicadores já calculados ("resumo", "por_competencia", "por_cargo", "por_mes"); não recalcule.
-- Escala: 1 Não Atende, 2 Atende Parcialmente, 3 Atende, 4 Acima do Esperado, 5 Muito Acima do Esperado. "Não Aplicável" (null) fica fora de qualquer cálculo.
-- Em "notas", cada posição corresponde à competência de mesma posição em "competencias"; null significa não aplicável ou não preenchido.
+- Use somente os dados fornecidos. Não invente nomes, números, cargos nem fatos, e não recalcule os indicadores.
+- Escala: 1 Não Atende, 2 Atende Parcialmente, 3 Atende, 4 Acima do Esperado, 5 Muito Acima do Esperado.
 - Números com 1 casa decimal e vírgula decimal.
-- Se houver menos de 5 avaliações preenchidas, avise que a amostra é pequena e as conclusões são indicativas.
-- Com mais de 30 avaliações preenchidas, mantenha cada entrada da Parte II em no máximo 5 linhas.
+- Se houver menos de 5 avaliações preenchidas, avise no diagnóstico que a amostra é pequena e as conclusões são indicativas.
+- Seja objetivo: no máximo cerca de 900 palavras no total.
 - Tom profissional, respeitoso e construtivo; avalie desempenho, nunca a pessoa.
-- Não escreva nada antes do título nem depois da Parte II.`;
+- Não escreva nada depois da seção 6.`;
 
 @Injectable()
 export class ReportsService {
@@ -126,11 +113,11 @@ export class ReportsService {
   /** Limite simples: 1 geração por vez por usuário e no máximo N por hora. */
   acquire(session: MondaySession): string | null {
     const key = `${session.accountId}:${session.userId}`;
-    if (this.running.has(key)) return 'Já existe um relatório sendo gerado para você. Aguarde terminar.';
+    if (this.running.has(key)) return 'Já existe uma análise sendo gerada para você. Aguarde terminar.';
     const now = Date.now();
     const recent = (this.usage.get(key) ?? []).filter((t) => now - t < 3600_000);
     if (recent.length >= MAX_REPORTS_PER_HOUR) {
-      return 'Limite de relatórios por hora atingido. Tente novamente mais tarde.';
+      return 'Limite de análises por hora atingido. Tente novamente mais tarde.';
     }
     recent.push(now);
     this.usage.set(key, recent);
@@ -167,7 +154,7 @@ export class ReportsService {
             content:
               'Dados das avaliações (JSON):\n\n```json\n' +
               JSON.stringify(data) +
-              '\n```\n\nGere o relatório.',
+              '\n```\n\nEscreva a seção Análise e Propostas.',
           },
         ],
       }),
@@ -207,7 +194,7 @@ export class ReportsService {
           } else if (msg.type === 'error') {
             throw new Error(msg.error?.message ?? 'Erro do Claude durante a geração.');
           } else if (msg.type === 'message_delta' && msg.delta?.stop_reason === 'max_tokens') {
-            onText('\n\n> Relatório interrompido por tamanho. Reduza o período ou filtre por cargo.\n');
+            onText('\n\n> Análise interrompida por tamanho. Gere novamente ou reduza o período.\n');
           }
         }
       }
