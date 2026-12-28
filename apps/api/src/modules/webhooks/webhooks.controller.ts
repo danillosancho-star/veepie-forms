@@ -39,6 +39,9 @@ const GESTOR_RH_COLUMN_BY_BOARD: Record<string, string> = {
 export class WebhooksController {
   private readonly logger = new Logger(WebhooksController.name);
 
+  // Itens sendo processados agora (evita duas criações simultâneas para o mesmo colaborador).
+  private readonly inProgress = new Set<string>();
+
   constructor(
     private forms: FormsService,
     private monday: MondayService,
@@ -67,6 +70,44 @@ export class WebhooksController {
       return { success: false, message: 'No itemId found' };
     }
 
+    // Idempotência: o monday reenvia o webhook quando a resposta falha, e o
+    // status pode ser trocado mais de uma vez. Se já existe avaliação em aberto
+    // (pendente ou aberta, ainda válida) para este colaborador, não cria outra.
+    const controlItemId = String(itemId);
+    if (this.inProgress.has(controlItemId)) {
+      this.logger.warn(`Webhook ignorado — item ${controlItemId} já está sendo processado`);
+      return { success: true, skipped: true, message: 'Já em processamento.' };
+    }
+    this.inProgress.add(controlItemId);
+    try {
+      const { data: openTokens } = await this.supabase.db
+        .from('evaluation_tokens')
+        .select('id, created_at')
+        .eq('monday_control_item_id', controlItemId)
+        .in('status', ['pending', 'opened'])
+        .gt('expires_at', new Date().toISOString())
+        .order('created_at', { ascending: false })
+        .limit(1);
+
+      if (openTokens && openTokens.length > 0) {
+        this.logger.warn(
+          `Webhook ignorado — item ${controlItemId} já tem avaliação em aberto (token ${openTokens[0].id}, criado em ${openTokens[0].created_at})`,
+        );
+        return {
+          success: true,
+          skipped: true,
+          token_id: openTokens[0].id,
+          message: 'Já existe avaliação em aberto para este colaborador.',
+        };
+      }
+
+      return await this.handleNewEvaluation(boardId, itemId, ip);
+    } finally {
+      this.inProgress.delete(controlItemId);
+    }
+  }
+
+  private async handleNewEvaluation(boardId: number, itemId: number, ip: string) {
     const { data: tenant } = await this.supabase.db
       .from('tenants')
       .select('*')
